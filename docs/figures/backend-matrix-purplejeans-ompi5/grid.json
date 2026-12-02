@@ -1,0 +1,225 @@
+{
+  "schema": "wacomm-backend-matrix-grid-v1",
+  "particles_per_hour": 100000,
+  "estimator": "speedup = serial median solver seconds of the row's suite / row median solver seconds",
+  "figures": [
+    "hybrid-grid.svg",
+    "gpu-scaling.svg",
+    "cpu-scaling.svg",
+    "before-after.svg"
+  ],
+  "fastest_solver": [
+    {
+      "build": "mpi-omp",
+      "mpi_processes": 4,
+      "openmp_threads": 32,
+      "gpus": 0,
+      "nodes": 4,
+      "solver_median": 1.418008841,
+      "application_median": 10.203,
+      "speedup": 76.86058760123062,
+      "suite": "cpu-4n"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 16,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.4376839559999999,
+      "application_median": 8.324,
+      "speedup": 75.90234723186964,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 8,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.446715783,
+      "application_median": 8.437,
+      "speedup": 75.42848990816601,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "mpi-omp",
+      "mpi_processes": 8,
+      "openmp_threads": 16,
+      "gpus": 0,
+      "nodes": 4,
+      "solver_median": 1.457664229,
+      "application_median": 10.506,
+      "speedup": 74.76961468538582,
+      "suite": "cpu-4n"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 4,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.465485883,
+      "application_median": 8.583,
+      "speedup": 74.46239373839127,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 32,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.51220735,
+      "application_median": 8.458,
+      "speedup": 72.16178842008671,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 2,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.524119222,
+      "application_median": 9.384,
+      "speedup": 71.59780236535853,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 1,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.566306784,
+      "application_median": 9.248,
+      "speedup": 69.66935721195216,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 1,
+      "gpus": 2,
+      "nodes": 1,
+      "solver_median": 1.577545439,
+      "application_median": 9.702,
+      "speedup": 69.17302293820012,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "mpi-omp-cuda",
+      "mpi_processes": 8,
+      "openmp_threads": 16,
+      "gpus": 1,
+      "nodes": 4,
+      "solver_median": 1.593521677,
+      "application_median": 10.789,
+      "speedup": 68.47763046213021,
+      "suite": "gpu-4n"
+    }
+  ],
+  "fastest_application": [
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 16,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.4376839559999999,
+      "application_median": 8.324,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 8,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.446715783,
+      "application_median": 8.437,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 32,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.51220735,
+      "application_median": 8.458,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 4,
+      "gpus": 1,
+      "nodes": 1,
+      "solver_median": 1.465485883,
+      "application_median": 8.583,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 16,
+      "gpus": 2,
+      "nodes": 1,
+      "solver_median": 1.7096798309999999,
+      "application_median": 8.584,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 8,
+      "gpus": 2,
+      "nodes": 1,
+      "solver_median": 1.708439538,
+      "application_median": 8.649,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 32,
+      "gpus": 2,
+      "nodes": 1,
+      "solver_median": 1.708140511,
+      "application_median": 8.679,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 4,
+      "gpus": 2,
+      "nodes": 1,
+      "solver_median": 1.725809086,
+      "application_median": 8.893,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 16,
+      "gpus": 3,
+      "nodes": 1,
+      "solver_median": 1.956074176,
+      "application_median": 8.918,
+      "suite": "gpu-a"
+    },
+    {
+      "build": "omp-cuda",
+      "mpi_processes": 1,
+      "openmp_threads": 8,
+      "gpus": 3,
+      "nodes": 1,
+      "solver_median": 1.9636170819999998,
+      "application_median": 8.973,
+      "suite": "gpu-a"
+    }
+  ]
+}

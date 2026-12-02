@@ -10,6 +10,7 @@
 #include "ResourceLimits.hpp"
 #include "ForcingPrefetch.hpp"
 #include "NetcdfLock.hpp"
+#include "NumericalHelpers.hpp"
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
@@ -27,6 +28,10 @@
 #if defined(USE_MPI) || defined(USE_EMPI)
 #define OMPI_SKIP_MPICXX
 #include <mpi.h>
+#endif
+
+#ifdef USE_CUDA
+#include <cuda_runtime_api.h>
 #endif
 
 #ifdef USE_EMPI
@@ -317,6 +322,33 @@ void WacommPlusPlus::run() {
     };
     // Forcing resident on the GPUs across windows (CUDA builds only)
     auto deviceForcing=std::make_shared<DeviceForcing>();
+#ifdef USE_CUDA
+    {
+        /*
+         * Each process uses its own share of the GPUs it sees: the ranks of one node take the visible
+         * devices round-robin by node-local rank (docs/parallelism.md#gpu-assignment). Every rank used
+         * to upload its forcing to, and launch on, all visible devices. The particle update depends only
+         * on the particle state and identity-keyed random numbers, so the assignment does not change it.
+         */
+        int visible=0;
+        if (cudaGetDeviceCount(&visible)!=cudaSuccess) visible=0;
+        int localRank=0, localRanks=1;
+#if defined(USE_MPI) && !defined(USE_EMPI)
+        MPI_Comm nodeComm;
+        MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, world_rank, MPI_INFO_NULL, &nodeComm);
+        MPI_Comm_rank(nodeComm, &localRank);
+        MPI_Comm_size(nodeComm, &localRanks);
+        MPI_Comm_free(&nodeComm);
+#endif
+        deviceForcing->devices=NumericalHelpers::deviceAssignment(visible, localRank, localRanks);
+        if (world_rank==0 && visible>0) {
+            std::string list;
+            for (int device : deviceForcing->devices) list+=(list.empty() ? "" : ",")+std::to_string(device);
+            LOG4CPLUS_INFO(logger, "CUDA device assignment: rank 0 of " << localRanks << " on its node uses device(s) "
+                                   << list << " of " << visible << " visible");
+        }
+    }
+#endif
 
     for (int inputIdx=inputFirst;inputIdx>=0 && inputIdx<config->NcInputs().size();inputIdx+=inputDirection) {
         string &ncInput=config->NcInputs()[inputIdx];

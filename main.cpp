@@ -13,6 +13,7 @@
 #include "Sources.hpp"
 #include "OceanModelAdapters/ROMSAdapter.hpp"
 #include "JulianDate.hpp"
+#include "NumericalHelpers.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -92,9 +93,10 @@ int main(int argc, char **argv) {
 
 #if defined(USE_CUDA) && defined(USE_MPI)
     /*
-     * Every rank uploads its own forcing copy to each GPU it sees, so ranks of one node that see the
-     * same device repeat that upload over one PCIe link and multiply its device memory. Identify each
-     * visible device by its PCI address and count the ranks of this node that share the busiest one.
+     * Every rank uploads its own forcing copy to each GPU it uses (NumericalHelpers::deviceAssignment),
+     * so ranks of one node that use the same device repeat that upload over one PCIe link and multiply
+     * its device memory. Identify each used device by its PCI address and count the ranks of this node
+     * that share the busiest one.
      */
     int sharedGpuRanks = 0;
     long long sharedGpu = -1;
@@ -106,7 +108,7 @@ int main(int argc, char **argv) {
         MPI_Comm_size(nodeComm, &nodeSize);
 
         std::vector<long long> devices;
-        for (int i = 0; i < num_gpus; i++) {
+        for (int i : NumericalHelpers::deviceAssignment(num_gpus, nodeRank, nodeSize)) {
             cudaDeviceProp prop;
             if (cudaGetDeviceProperties(&prop, i) == cudaSuccess) {
                 devices.push_back(((long long) prop.pciDomainID << 32) | (prop.pciBusID << 8) | prop.pciDeviceID);
@@ -224,8 +226,8 @@ int main(int argc, char **argv) {
         char busId[32];
         std::snprintf(busId, sizeof(busId), "%04llx:%02llx:%02llx", sharedGpu >> 32, (sharedGpu >> 8) & 0xff, sharedGpu & 0xff);
         LOG4CPLUS_WARN(logger, world_rank << ": " << sharedGpuRanks << " MPI ranks on this node share the GPU at PCI "
-                               << busId << "; each rank uploads its own forcing copy to it. Use one rank per GPU, "
-                               << "for example by setting CUDA_VISIBLE_DEVICES for each rank.");
+                               << busId << "; each rank uploads its own forcing copy to it. Start at most as many ranks per node "
+                               << "as visible GPUs.");
     }
 #endif
 

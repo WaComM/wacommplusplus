@@ -566,9 +566,178 @@ The rank-0 log reports `CUDA HOST2DEV sec:` for every window: the host time to a
 
 Use `OMP_PLACES=cores OMP_PROC_BIND=close` everywhere. On GPU nodes, start one process per job and expose exactly one GPU (`CUDA_VISIBLE_DEVICES`) until items 10 and 11 are implemented; for independent runs, start one job per GPU. On multi-node PurpleJeans runs, set `OMPI_MCA_coll_hcoll_enable=0`.
 
+## PurpleJeans pass with Open MPI 5
+
+This pass repeats the backend matrix on the four PurpleJeans `low-gn` nodes (`gn01`–`gn04`, hardware as in the [cross-platform test matrix](#test-matrix-at-ed8f731)) with the site's Open MPI 5 module, and measures computational items 10 and 11. It covers serial, OpenMP, MPI, MPI+OpenMP, CUDA, OpenMP+CUDA, MPI+CUDA, and MPI+OpenMP+CUDA builds, with $n\in\{1,2,4,8,16,32\}$ OpenMP threads bound one per core, $p\in\{1,2,4,8,16,32,64,128\}$ MPI ranks, and $g\in\{1,2,3,4\}$ GPUs per node. A node has 32 cores, so placements with $pn\le32$ run on one node, $pn=64$ on two, and $pn=128$ on four; $pn>128$ exceeds the partition and was not run. All figures here are measured computational diagnostics of the real Sarno forcing at $q=10^5$ particles/hour unless stated, without confidence intervals; they are not observational validation.
+
+### Builds and revisions
+
+| Tree | Code | Measured |
+| --- | --- | --- |
+| `24a157b` | revision `24a157b` with the job-script and collector changes of this pass, which do not touch the model | all CPU suites (`cpu-a`, `cpu-b`, `cpu-2n`, `cpu-4n`) and the CUDA baseline (`base-gpu`) |
+| `gpufix` | `24a157b` with item 10 and concurrent per-device upload | `gpu-a`–`gpu-d`, the first full one-node GPU matrix |
+| `pinfix` | `gpufix` with the page-locked upload rule below: the code of this change | the final one-node GPU matrix (`gpu-a`–`gpu-d` rerun), `gpu-pin`, `gpu-pin-always`, `gpu-2n`, `gpu-4n`, and the $10^6$ suite `best-1n` |
+
+The toolchain is GCC 8.5.0, Open MPI 5.0.11 (PRRTE, PMIx 5.0.1, UCX 1.23.0, hwloc 2.10.0), CUDA 12.8.0, CMake 3.26.5, and Python 3.11.13 under Slurm on Rocky Linux 8.10. In `24a157b`, all eight builds passed their tests (42, 42, 45, 47, 44, 44, 47, and 49), and in `pinfix` the four CUDA builds passed theirs (44, 44, 47, 49), with no skips (Slurm jobs 25268 and 25329). `compute-sanitizer --tool memcheck` reported zero errors for `cuda_particle_parity_test` and `cuda_device_forcing_test` in both trees. The CPU builds of `pinfix` are those of `24a157b`: the change touches only CUDA code paths. GCC 8.5 makes the serial build about 7% slower than the GCC 12.2 build of the cross-platform pass (108.8–109.9 s against 102 s), so speedups here use this pass's own serial runs.
+
+### Issues found in this pass and their fixes
+
+1. **Open MPI 5 refuses to bind a rank to cores of both packages.** MPI+OpenMP 1×32 exited 213 at launch: PRRTE maps a rank with 32 processing elements onto one 16-core package and stops. The job script's `purplejeans-ompi5` profile now passes `--package-cores 16`, and `sarno_backend_matrix.py` launches ranks wider than one package unbound per node (`--map-by ppr:k:node --bind-to none`). `OMP_PLACES=cores` and `OMP_PROC_BIND=close` still bind each thread to one core. The rerun passed.
+2. **The TCP transport fails across nodes.** Two- and four-node runs exited 14 or 254 with `received unexpected process identifier`: the nodes carry Docker and libvirt bridges with identical addresses. A two-node probe of an 80 MiB gather and scatter on 64 ranks took 0.73 s over TCP on `eth0`, 0.044 s over TCP on `ib0`, and 0.031 s with UCX. The profile selects the `ucx` PML across nodes, `ob1` with shared memory on one node, PRRTE daemon traffic on `eth0`, and HCOLL off. The 2- and 4-node CPU suites then passed all 32 samples each.
+3. **Ranks sharing a GPU used the same devices (item 10).** Every rank selected devices $0,\dots,g-1$. Each rank now takes its node-local share of the visible devices ([GPU assignment](parallelism.md#gpu-assignment)).
+4. **Uploads to several GPUs ran one after another (item 11).** `uploadForcing` now runs one host thread per device. A bound process confines those threads to its one core, where pageable copies serialize again, so the uploaded records are page-locked when the process may use fewer processors than it has devices ([CUDA device forcing](parallelism.md#cuda-device-forcing)). Page-locking on every multi-device upload (suite `gpu-pin-always`) sped up OpenMP+CUDA 1×8 on four GPUs from 4.98 s to 2.41 s but slowed the unbound CUDA 1×1 from 1.93 s to 2.30 s, which the processor-count rule avoids.
+5. **Thirty-two ranks do not fit on one V100.** Each rank holds one device forcing copy of about 1.7 GB, so 32 ranks need about 54 GB of the 32 GB device. MPI+CUDA and MPI+OpenMP+CUDA 32×1 on one GPU stop with `CUDA ERROR: out of memory` in every tree, as do 64×1 on two nodes and 128×1 on four with one GPU per node; 16 ranks per GPU run. These tuples are reported as failed, not dropped. A device-memory check before reading forcing is item 13 and a shared device copy item 14.
+6. **The collector stopped on such tuples and on interleaved rank output.** `collect --allow-failed` now records a tuple without a valid sample, with its error line, instead of stopping. With many ranks, another rank's time-stamped log line can land right after a value, before its newline, as in `0.0187679` followed by `26-12-02 10:…`, which in the first `gpu-d` collection left a tuple whose samples were counted for the solver but not for the phase times. The collector restores the line break before every log time stamp, whose fixed separators make the split unique, and counts a sample only when every value of it parses. The timed solver lines were never affected: a joined value does not parse as a number and the sample would have been rejected.
+
+### CPU results
+
+| Nodes | Fastest solver | $T$ (s) | Faster than serial | $E$ | Application (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | OpenMP 1×32 | 4.853 | 22.6× | 70.6% | **11.54** |
+| 1 | MPI+OpenMP 4×8 | 4.981 | 21.9× | 68.3% | 12.66 |
+| 1 | MPI 32×1 | 5.610 | 19.6× | 61.1% | 22.35 |
+| 2 | MPI+OpenMP 4×16 | 2.624 | 41.5× | 64.9% | 11.63 |
+| 2 | MPI 64×1 | 3.212 | 33.9× | 53.0% | 20.72 |
+| 4 | MPI+OpenMP 4×32 | **1.418** | **76.9×** | 60.0% | **10.20** |
+| 4 | MPI+OpenMP 8×16 | 1.458 | 74.8× | 58.4% | 10.51 |
+| 4 | MPI 128×1 | 2.226 | 49.0× | 38.2% | 19.65 |
+
+![Log-log lines of solver speedup over the serial build against CPU cores on PurpleJeans low-gn for OpenMP threads, MPI ranks, and the fastest MPI-by-OpenMP split of each core count, with the ideal line](figures/backend-matrix-purplejeans-ompi5/cpu-scaling.svg)
+
+*Measured computational diagnostic: solver speedup of the CPU builds against cores, one thread or rank per core, on one, two, and four nodes.*
+
+1. **On one node, every decomposition of the 32 cores integrates within 15%.** OpenMP 1×32, MPI+OpenMP 4×8 and 2×16, and MPI 32×1 take 4.85–5.61 s. Efficiency is 89–96% up to four cores, 80–83% at eight, and 65–70% at sixteen (one package); the hybrid and OpenMP splits keep 67–71% at thirty-two, so the second package nearly doubles the rate.
+2. **Pure MPI loses most across nodes.** At 128 cores, MPI 128×1 reaches 49× and MPI+OpenMP 4×32 77×. Rank 0 scatters and gathers the particles of every rank in each interval, and every rank reads its own forcing, which also gives the pure-MPI tuples their 20 s application time.
+3. **Four nodes give 3.4× the one-node solver rate on 4× the cores** (76.9× against 22.6×, 85% relative efficiency), but the application time falls only from 11.5 s to 10.2 s: time outside the solver is 6.7–8.8 s on every node count.
+
+### GPU results on one node
+
+| GPUs | Fastest tuple per build | $T$ (s) | Faster than serial | Upload per run (s) | Application (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | **OpenMP+CUDA 1×16** | **1.438** | **75.9×** | 1.18 | **8.32** |
+| 1 | CUDA 1×1 | 1.566 | 69.7× | 1.16 | 9.25 |
+| 1 | MPI+OpenMP+CUDA 2×16 | 1.983 | 55.0× | 2.51 | 9.27 |
+| 1 | MPI+CUDA 2×1 | 2.173 | 50.5× | 2.52 | 10.62 |
+| 2 | CUDA 1×1 | 1.578 | 69.2× | 1.24 | 9.70 |
+| 2 | OpenMP+CUDA 1×8 | 1.708 | 63.9× | 1.48 | 8.65 |
+| 2 | MPI+OpenMP+CUDA 2×16 | 1.907 | 57.2× | 2.49 | 9.22 |
+| 2 | MPI+CUDA 2×1 | 2.094 | 52.4× | 2.51 | 10.83 |
+| 4 | CUDA 1×1 | 1.787 | 61.1× | 1.48 | 10.12 |
+| 4 | MPI+OpenMP+CUDA 4×8 | 1.808 | 60.3× | 5.41 | 9.29 |
+| 4 | MPI+CUDA 4×1 | 2.057 | 53.3× | 5.58 | 12.47 |
+| 4 | OpenMP+CUDA 1×8 | 2.385 | 45.8× | 2.19 | 9.51 |
+
+Upload per run is the sum of rank 0's `CUDA HOST2DEV sec:` over the six forcing windows. With $p$ ranks it is rank 0's own upload while the other ranks upload theirs.
+
+![Lines of the fastest one-node solver speedup over the serial build for the CUDA, OpenMP+CUDA, MPI+CUDA, and MPI+OpenMP+CUDA builds against one to four GPUs per node on PurpleJeans low-gn](figures/backend-matrix-purplejeans-ompi5/gpu-scaling.svg)
+
+*Measured computational diagnostic: fastest one-node tuple of each CUDA build against GPUs per node at $10^5$ particles/hour, final code.*
+
+1. **One V100 with OpenMP threads is the fastest one-node configuration at $10^5$ particles/hour,** 75.9× faster than serial in the solver and 14.0× end to end. The forcing upload is 1.18 s of its 1.44 s solver time; the GPU section, particle copies and kernels, takes 0.14 s. More GPUs cannot shorten the upload, so every multi-GPU tuple is slower at this rate.
+2. **Ranks that upload at once slow each other.** One rank uploads in 1.2 s, each of two ranks in 2.5 s, and each of four ranks in 5.4–5.6 s, whether they share a device or not. One unbound process uploads to four GPUs in 1.48 s. Bound ranks occupy consecutive cores of the first package, so their staging copies share one package; this is computational item 17.
+3. **A one-rank MPI build pays for the particle exchange.** MPI+CUDA 1×1 takes 2.53 s against 1.57 s for CUDA 1×1, with the same upload: packing, `MPI_Scatterv`, `MPI_Gatherv`, and unpacking take 0.92 s (item 16).
+4. **Up to sixteen ranks fit on one V100, thirty-two do not.** Thirty-two ranks on one GPU stop with a CUDA out-of-memory error, and sixteen ranks per GPU are 6–12× faster than serial, slower than any CPU-only hybrid on the same node.
+
+### GPU results on two and four nodes
+
+| Nodes | Fastest solver | GPUs per node | $T$ (s) | Faster than serial | Application (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 2 | MPI+OpenMP+CUDA 4×16 | 2 | 1.678 | 64.9× | 10.77 |
+| 2 | MPI+OpenMP+CUDA 4×16 | 1 | 1.696 | 64.2× | 10.73 |
+| 2 | MPI+OpenMP+CUDA 8×8 | 4 | 1.742 | 62.5× | 11.78 |
+| 4 | MPI+OpenMP+CUDA 8×16 | 1 | 1.594 | 68.5× | 10.79 |
+| 4 | MPI+OpenMP+CUDA 8×16 | 2 | 1.599 | 68.2× | 10.75 |
+| 4 | MPI+OpenMP+CUDA 16×8 | 4 | 1.758 | 62.1× | 11.71 |
+
+At $10^5$ particles/hour, two and four GPU nodes integrate no faster than one GPU on one node. Each rank still uploads the whole forcing window to its device, so the upload time does not fall with the node count, while the GPU section, particle copies and kernels, takes only 0.14 s per run on one V100. Placements with one rank per GPU are the fastest at every node count; 64 or 128 ranks with one thread each are 6–11× faster than serial, slower than any CPU-only hybrid.
+
+![Small-multiple heat maps of solver speedup over the serial build on PurpleJeans low-gn for MPI ranks 1 to 128 against OpenMP threads 1 to 32, one panel per GPU count per node from zero to four](figures/backend-matrix-purplejeans-ompi5/hybrid-grid.svg)
+
+*Measured computational diagnostic: every measured tuple of the pass at $10^5$ particles/hour, as speedup over the serial build of its own suite. Rows with $pn\le32$ ran on one node, $pn=64$ on two, $pn=128$ on four. A dash marks a tuple that failed (device memory) or was not measured; blank cells exceed 128 cores. One-node GPU cells come from the `pinfix` tree (`gpu-a`–`gpu-d`, rerun with the final code); the CPU cells come from `24a157b`, whose CPU code the change does not touch.*
+
+### Items 10 and 11 against their acceptance targets
+
+![Paired horizontal bars of median solver time for eight CUDA tuples measured at 24a157b and with this change on PurpleJeans low-gn, log scale, each labelled with how many times faster the change is](figures/backend-matrix-purplejeans-ompi5/before-after.svg)
+
+*Measured computational diagnostic: the CUDA tuples of the `24a157b` baseline suite against the same tuples with this change, $10^5$ particles/hour. One-GPU tuples are unchanged within 1%, as they should be.*
+
+| $q$ (particles/hour) | Tuple | GPUs | `24a157b` (s) | This change (s) | Faster |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| $10^5$ | CUDA 1×1 | 2 | 2.688 | 1.578 | 1.70× |
+| $10^5$ | CUDA 1×1 | 4 | 5.080 | 1.787 | 2.84× |
+| $10^5$ | MPI+CUDA 2×1 | 4 | 5.920 | 2.773 | 2.13× |
+| $10^5$ | MPI+CUDA 8×1 | 4 | 17.411 | 2.783 | 6.26× |
+
+1. **Item 11 meets its multi-GPU criterion and misses its upload criterion at three and four GPUs.** The CUDA 1×1 upload per run is 1.16, 1.24, 1.68, and 1.48 s on one to four V100s, against 1.17, 2.34, 3.52, and 4.76 s at `24a157b`; the target was independence within 20%, met up to two devices (+7%) and missed at three (+45%) and four (+28%). At $10^6$ particles/hour, CUDA 1×1 on four GPUs takes 3.88 s against 4.46 s on one, 1.15× faster, which meets the second criterion.
+2. **Item 10 misses its criterion.** At $10^6$ particles/hour MPI+CUDA 4×1 on four V100s takes 7.41 s, 0.60× as fast as CUDA 1×1 on one (4.46 s). Its rank 0 uploads in 6.14 s against 1.20 s, distributes and collects the particles in 3.75 s, and spends 0.36 s on its device against 1.46 s for one GPU: the device work splits fourfold, the host terms do not. Items 16, 17, and 2 (resident particles) address those terms.
+3. **Page-locking only where it helps.** In `gpufix`, OpenMP+CUDA 1×8 on four GPUs took 4.98 s, because the bound master thread staged the four uploads on one core. Page-locking every multi-device upload (`gpu-pin-always`) cut it to 2.41 s but slowed the unbound CUDA 1×1 on four GPUs from 1.93 s to 2.30 s. The final rule page-locks only when the process may use fewer processors than devices: OpenMP+CUDA 1×8 on four GPUs takes 2.39 s and CUDA 1×1 1.79 s.
+
+The $10^6$ suite (`best-1n`, job 25371, 52 samples, all equivalent) measures the best placements of each build on one node:
+
+| Tuple | GPUs | $T$ (s) | Faster than serial | Application (s) |
+| --- | ---: | ---: | ---: | ---: |
+| **OpenMP+CUDA 1×16** | 2 | **3.534** | **308.9×** | **12.41** |
+| OpenMP+CUDA 1×16 | 1 | 3.734 | 292.4× | 13.64 |
+| CUDA 1×1 | 4 | 3.877 | 281.6× | 14.86 |
+| OpenMP+CUDA 1×16 | 4 | 3.993 | 273.4× | 13.39 |
+| CUDA 1×1 | 1 | 4.463 | 244.6× | 15.13 |
+| MPI+OpenMP+CUDA 4×8 | 4 | 6.096 | 179.1× | 16.70 |
+| MPI+CUDA 4×1 | 4 | 7.414 | 147.2× | 21.56 |
+| MPI+OpenMP+CUDA 2×16 | 2 | 7.708 | 141.6× | 18.03 |
+| MPI+CUDA 2×1 | 2 | 9.542 | 114.4× | 21.02 |
+| OpenMP 1×32 | – | 48.491 | 22.5× | 57.78 |
+| MPI+OpenMP 2×16 | – | 49.817 | 21.9× | 59.57 |
+| MPI+OpenMP 4×8 | – | 50.076 | 21.8× | 60.26 |
+| Serial | – | 1091.662 | 1.0× | 1102.20 |
+
+![Horizontal bars of median solver time on a log scale for the thirteen tuples of the one-node suite at 1,000,000 particles per hour on PurpleJeans low-gn, labelled with the median and the speedup over the serial build](figures/backend-matrix-purplejeans-ompi5/solver-time-q1e6.svg)
+
+*Measured computational diagnostic: one-node solver times at $10^6$ particles/hour, final code; the CPU-only tuples use the unchanged CPU builds of `24a157b`.*
+
+At $10^6$ particles/hour the GPU section grows to 1.46 s on one V100, so a second GPU pays: OpenMP+CUDA 1×16 on two GPUs is 1.06× faster in the solver and 1.10× faster end to end than on one, and 89× faster than serial end to end. Four GPUs are slower again (3.99 s), because the upload grows to 2.29 s and the per-device particle copies of one process do not overlap (item 17).
+
+### Best configurations on PurpleJeans `low-gn` with Open MPI 5
+
+| Goal | $10^5$ particles/hour | $10^6$ particles/hour |
+| --- | --- | --- |
+| Shortest run on one GPU node | OpenMP+CUDA 1×16 with **one** GPU (1.44 s solver, 8.3 s run) | OpenMP+CUDA 1×16 with **two** GPUs (3.53 s solver, 12.4 s run) |
+| Shortest run without GPUs, one node | OpenMP 1×32 (4.85 s, 11.5 s) | OpenMP 1×32 (48.5 s, 57.8 s) |
+| Shortest run without GPUs, several nodes | MPI+OpenMP 4×32 on four nodes (1.42 s, 10.2 s) | not measured in this pass |
+| GPUs on several nodes | no gain over one GPU on one node (best 1.59 s on four nodes) | not measured in this pass |
+
+Use `OMP_PLACES=cores OMP_PROC_BIND=close`. Start one process per GPU job; with MPI, start at most as many ranks per node as GPUs, and never more than sixteen ranks per 32 GB V100. With the site's Open MPI 5 module, use the `purplejeans-ompi5` profile of [`backend_matrix_job.sh`](../examples/wacomm-sarno-lite/tools/backend_matrix_job.sh): `ob1` with shared memory on one node, `ucx` across nodes, PRRTE daemons on `eth0`, HCOLL off, and ranks wider than one 16-core package launched unbound per node. Independent runs, such as ensemble members, are better started as separate one-GPU jobs than as one multi-GPU run; concurrent jobs were not measured here.
+
+### Reproducibility of this pass
+
+Revision `24a157b`, with the working tree of this change in `pinfix` and the `gpufix` and `24a157b` trees described above; each suite archives its patch, binary and CMake-cache SHA-256, `lscpu`, `mpirun --version`, forcing checksums, configuration, and source definition under its `provenance/` directory on PurpleJeans (`data/matrix-purplejeans-ompi5/pj5-<tree>-<suite>-q<rate>`). Slurm jobs: tests 25268 (`24a157b`), 25269 (`gpufix`), 25307 (`gpu-pin-always` code), and 25329 (`pinfix`); suites 25275 and 25277/25290 (`cpu-a`, `cpu-b`), 25298 (`cpu-2n`; 25278 failed on the TCP transport), 25313 (`cpu-4n`), 25310 (`base-gpu`), 25280–25282, 25309, and 25322 (`gpufix` GPU suites), 25312 (`gpu-pin-always`), 25330 (`gpu-pin`), 25339 (`gpu-2n`), 25340 (`gpu-4n`), 25373–25376 (final one-node GPU suites), and 25371 (`best-1n`). From the repository root of each tree on the PurpleJeans login node, with `WACOMM_PERL5LIB` set as in the [cross-platform pass](#issues-found-in-this-pass-and-their-fixes):
+
+```bash
+sbatch -p low-gn -N1 --ntasks-per-node=32 --exclusive --mem=0 --gres=gpu:tesla:4 examples/wacomm-sarno-lite/tools/backend_matrix_job.sh purplejeans-ompi5 test
+```
+
+```bash
+sbatch -p low-gn -N1 --ntasks-per-node=32 --exclusive --mem=0 --gres=gpu:tesla:4 examples/wacomm-sarno-lite/tools/backend_matrix_job.sh purplejeans-ompi5 bench 1000000 pj5-wacomm-pinfix-best-1n-q1000000 omp:1:32:0 cuda:1:1:1 cuda:1:1:4 omp-cuda:1:16:1 omp-cuda:1:16:2 omp-cuda:1:16:4 mpi-cuda:4:1:4
+```
+
+The figures and tables were produced with:
+
+```bash
+python3 -I examples/wacomm-sarno-lite/tools/sarno_backend_matrix.py collect --allow-failed --suite gpu-a=ROOT/pj5-wacomm-pinfix-gpu-a-q100000 --output OUT
+```
+
+```bash
+python3 -I examples/wacomm-sarno-lite/tools/backend_matrix_grid.py --results docs/figures/backend-matrix-purplejeans-ompi5/results-final-q1e5.json:gpu-a,gpu-b,gpu-c,gpu-d,gpu-2n,gpu-4n --results docs/figures/backend-matrix-purplejeans-ompi5/results-24a157b-gpufix-q1e5.json:cpu-a,cpu-b,cpu-2n,cpu-4n --before docs/figures/backend-matrix-purplejeans-ompi5/results-24a157b-gpufix-q1e5.json:base-gpu --before-label 24a157b --after-label "this change" --output docs/figures/backend-matrix-purplejeans-ompi5 --title "PurpleJeans low-gn, Open MPI 5"
+```
+
+The companion tables are [`results-final-q1e5.json`](figures/backend-matrix-purplejeans-ompi5/results-final-q1e5.json) (final GPU suites), [`results-24a157b-gpufix-q1e5.json`](figures/backend-matrix-purplejeans-ompi5/results-24a157b-gpufix-q1e5.json) (CPU suites, the baseline GPU suite, and the superseded `gpufix` GPU suites), [`results-pin-always-q1e5.json`](figures/backend-matrix-purplejeans-ompi5/results-pin-always-q1e5.json), [`results-final-q1e6.json`](figures/backend-matrix-purplejeans-ompi5/results-final-q1e6.json), and [`grid.json`](figures/backend-matrix-purplejeans-ompi5/grid.json).
+
+### Limitations of this pass
+
+One workload and three samples per tuple, without confidence intervals. Suites ran on whichever of the four nodes was free, and the same tuple measured on two nodes differs by up to 15% (CUDA 1×1 on three GPUs: 1.70 s in `gpu-pin` on `gn04`, 2.00 s in `gpu-a` on `gn02`), so differences below that between suites are not separated from node variation; comparisons within one suite are rotated and paired. The forcing is read from a shared file system. Multi-node GPU suites and the $10^6$ suite ran with the final code only, so they have no baseline counterpart. The rank-0 upload times of MPI tuples are one rank's view while the others upload. The package-contention explanation of slow concurrent uploads is a hypothesis; no PCIe or memory counters were recorded. The `gpu-pin-always` suite's directory was renamed after it ran, so its reference path no longer resolves; its table is the one collected before the rename.
+
 ## Improvement plan
 
-Status: computational items 5 (revision `59f9b91`) and 1 (`32679ce`), the OpenMP packing step of item 2 (`e2c9a21`), and atomic-free concentration counting (`aa8378f`) are implemented. They were measured on `hhcpu` at revisions `94e9aa4` and `aa8378f` ([reruns](#reruns-after-the-first-improvements)). Items 1 and 5 meet their targets: an oversubscribed 28-rank launch under the 56 GiB default grant now stops before reading forcing with a logged WaComM++ error (job 1078221). Item 2 meets its efficiency target but not its time target, and its resident-particle step is not implemented. Item 9 is done (`a9345dc`) and item 4 is implemented without meeting its target ([lock handover and prefetch affinity](#lock-handover-and-prefetch-affinity)). Item 7 is implemented at `cd2a3bf` and meets its target on the RTX PRO 6000 and the V100 ([C7 on the GPUs](#c7-on-the-gpus)). Items 10–12 come from the [cross-platform pass](#cross-platform-pass-at-ed8f731). Every other item is planned and not implemented. Items are ordered by measured or documented impact. Physical and numerical items change the governing configuration: each needs a mathematical description with units, peer-reviewed support, backend-equivalence, forward/backward, and restart evidence, and documentation and example updates. The [Claude Code improvement plan](improvement-plan.md) restates every item as an executable task with files, tests, and acceptance criteria.
+Status: computational items 5 (revision `59f9b91`) and 1 (`32679ce`), the OpenMP packing step of item 2 (`e2c9a21`), and atomic-free concentration counting (`aa8378f`) are implemented. They were measured on `hhcpu` at revisions `94e9aa4` and `aa8378f` ([reruns](#reruns-after-the-first-improvements)). Items 1 and 5 meet their targets: an oversubscribed 28-rank launch under the 56 GiB default grant now stops before reading forcing with a logged WaComM++ error (job 1078221). Item 2 meets its efficiency target but not its time target, and its resident-particle step is not implemented. Item 9 is done (`a9345dc`) and item 4 is implemented without meeting its target ([lock handover and prefetch affinity](#lock-handover-and-prefetch-affinity)). Item 7 is implemented at `cd2a3bf` and meets its target on the RTX PRO 6000 and the V100 ([C7 on the GPUs](#c7-on-the-gpus)). Items 10–12 come from the [cross-platform pass](#cross-platform-pass-at-ed8f731). Items 10 and 11 are implemented and measured in the [PurpleJeans pass with Open MPI 5](#purplejeans-pass-with-open-mpi-5), which adds items 13–17 and numerical item 5. Every other item is planned and not implemented. Items are ordered by measured or documented impact. Physical and numerical items change the governing configuration: each needs a mathematical description with units, peer-reviewed support, backend-equivalence, forward/backward, and restart evidence, and documentation and example updates. The [Claude Code improvement plan](improvement-plan.md) restates every item as an executable task with files, tests, and acceptance criteria.
 
 ### Computational
 
@@ -582,9 +751,14 @@ Status: computational items 5 (revision `59f9b91`) and 1 (`32679ce`), the OpenMP
 8. **Heterogeneous-core awareness.** On hybrid-core CPUs, document a performance-cores-only default and report per-core-class efficiency.
 9. **Contiguous boundary-record append and check (done, `7671ddd` and `a9345dc`).** For Sarno the append was the duplicate-record check, which strided through memory: 2.3–2.4 s per run, and 3.4 s with `io.async=true`. Comparing whole time records in storage order, in parallel under OpenMP, cut it to 0.12–0.22 s for multithreaded tuples, synchronous and asynchronous. Serial runs fell by 63%, and MPI 112×1 by 51%, below the 75% target ([contiguous boundary-record check](#contiguous-boundary-record-check)). The append itself now copies whole records once.
 
-10. **One GPU per MPI rank.** Every rank selects devices $0,\dots,g-1$ of the GPUs it sees. With several ranks per node they all upload to, and launch on, the same devices. Assign each rank the device of its node-local rank (`MPI_Comm_split_type` with `MPI_COMM_TYPE_SHARED`, then local rank modulo device count), and keep the multi-device split only for ranks that own several devices. Target: MPI+CUDA 4×1 on four V100s at least as fast as CUDA 1×1 on one, with particle results unchanged within the GPU tolerance.
-11. **Concurrent, pinned forcing upload.** `uploadForcing` copies each window to device 0, then 1, and so on, with synchronous `cudaMemcpy` from pageable memory. Upload time is therefore proportional to the device count: 1.20, 2.35, and 4.71 s per run for one, two, and four V100s, 74–93% of the CUDA solver at $10^5$ particles/hour ([C7 on the GPUs](#c7-on-the-gpus)). Upload to all devices concurrently, one host thread or stream per device, from page-locked staging buffers (`cudaHostRegister` or `cudaMallocHost`), and overlap the upload of window $k+1$ with the kernels of window $k$ where device memory allows. Target: upload time per run independent of the device count, and a multi-GPU tuple faster than one GPU at $10^6$ particles/hour.
+10. **One GPU per MPI rank (implemented; target not met).** Every rank selects devices $0,\dots,g-1$ of the GPUs it sees. With several ranks per node they all upload to, and launch on, the same devices. Assign each rank the device of its node-local rank (`MPI_Comm_split_type` with `MPI_COMM_TYPE_SHARED`, then local rank modulo device count), and keep the multi-device split only for ranks that own several devices. Target: MPI+CUDA 4×1 on four V100s at least as fast as CUDA 1×1 on one, with particle results unchanged within the GPU tolerance. Result: MPI+CUDA 8×1 on four V100s is 6.26× faster than before at $10^5$ particles/hour, but at $10^6$ MPI+CUDA 4×1 is 0.60× as fast as CUDA 1×1, because concurrent rank uploads slow each other and the particle exchange adds 3.8 s ([items 10 and 11](#items-10-and-11-against-their-acceptance-targets)).
+11. **Concurrent, pinned forcing upload (implemented; multi-GPU target met).** `uploadForcing` copies each window to device 0, then 1, and so on, with synchronous `cudaMemcpy` from pageable memory. Upload time is therefore proportional to the device count: 1.20, 2.35, and 4.71 s per run for one, two, and four V100s, 74–93% of the CUDA solver at $10^5$ particles/hour ([C7 on the GPUs](#c7-on-the-gpus)). Upload to all devices concurrently, one host thread or stream per device, from page-locked staging buffers (`cudaHostRegister` or `cudaMallocHost`), and overlap the upload of window $k+1$ with the kernels of window $k$ where device memory allows. Target: upload time per run independent of the device count, and a multi-GPU tuple faster than one GPU at $10^6$ particles/hour. Result: CUDA 1×1 uploads in 1.16–1.68 s on one to four V100s instead of 1.17–4.76 s, and is 2.84× faster on four GPUs than before at $10^5$; at $10^6$, four GPUs are 1.15× faster than one, and OpenMP+CUDA 1×16 on two GPUs is the fastest configuration.
 12. **CUDA 13 compatibility.** `main.cpp` logs `cudaDeviceProp::memoryClockRate` and `memoryBusWidth`; the first no longer exists in CUDA 13. Read the clock with `cudaDeviceGetAttribute(..., cudaDevAttrMemoryClockRate, ...)`, which exists in CUDA 12 and 13, and add a CUDA 13 build to the GPU test matrix.
+13. **Fail fast on device memory.** Each rank keeps a 1.7 GB forcing copy on each GPU it uses, so 32 ranks on one 32 GB V100 stop with a CUDA out-of-memory error after reading forcing. Estimate the device bytes per rank and compare ranks per device with `cudaMemGetInfo` before reading forcing.
+14. **One device forcing copy per GPU.** Ranks sharing a device upload and hold the same window. Let one rank per device own it and share it with CUDA IPC handles over the node communicator.
+15. **Overlap the forcing upload with the kernels.** The upload is 75% of the one-V100 solver at $10^5$ particles/hour. Register the window arrays once and upload window $k+1$ on a copy stream while window $k$ integrates.
+16. **No particle exchange for a single rank.** With one MPI rank, packing, `MPI_Scatterv`, `MPI_Gatherv`, and unpacking still take 0.9 s per run at $10^5$ particles/hour, which makes MPI+CUDA 1×1 1.6× slower than the CUDA build.
+17. **Persistent page-locked particle sections and rank placement.** Per-interval pageable particle buffers and device allocations keep one process's per-device copies from overlapping (four V100s 1.36× faster than one outside the upload at $10^6$), and concurrent uploads of ranks packed on the first package slow each other. Allocate page-locked buffers once and test package-aware rank placement.
 
 ### Numerical
 
@@ -592,6 +766,7 @@ Status: computational items 5 (revision `59f9b91`) and 1 (`32679ce`), the OpenMP
 2. **Horizontal Courant check.** Add a validated warning or limiter when $|\Delta x|/D_x$ exceeds a declared fraction of a cell, with a step-convergence test.
 3. **Higher-order boundary fallback.** Replace the first-order Euler fallback of the midpoint step near coasts and open boundaries with a clipped-stage midpoint, and verify the order with the sheared-current test.
 4. **Application step-convergence study.** Bilinear and trilinear sampling has discontinuous derivatives at cell faces, so the midpoint step's formal second order is not guaranteed on real forcing (Nordam and Duran, 2020). Run the deterministic Sarno case at `physics.dti` of 120, 60, 30, and 15 s, and report endpoint separation against the finest step per halving. The backend-matrix scripts already provide the validated execution path.
+5. **Declared floating-point contraction policy.** `nvcc` contracts multiply–add pairs into fused multiply–add by default and the portable x86-64 CPU builds do not, so the backends round the same expressions differently (Goldberg, 1991). Offer an opt-in strict build (`-fmad=false`, `-ffp-contract=off`), record it in the manifest, and measure whether deterministic CPU and CUDA positions then agree exactly.
 
 ### Physical
 
@@ -724,6 +899,7 @@ One workload, three samples per tuple, and no confidence intervals. In the cross
 ## References
 
 - Amdahl, G. M. (1967). Validity of the single processor approach to achieving large scale computing capabilities. *AFIPS Spring Joint Computer Conference*, 30, 483–485. [doi:10.1145/1465482.1465560](https://doi.org/10.1145/1465482.1465560).
+- Goldberg, D. (1991). What every computer scientist should know about floating-point arithmetic. *ACM Computing Surveys*, 23(1), 5–48. [doi:10.1145/103162.103163](https://doi.org/10.1145/103162.103163).
 - Hoefler, T., and Belli, R. (2015). Scientific benchmarking of parallel computing systems. *Proceedings of SC15*, article 73. [doi:10.1145/2807591.2807644](https://doi.org/10.1145/2807591.2807644).
 - Hoefler, T., Dinan, J., Buntinas, D., Balaji, P., Barrett, B., Brightwell, R., Gropp, W., Kale, V., and Thakur, R. (2013). MPI + MPI: a new hybrid approach to parallel programming with MPI plus shared memory. *Computing*, 95(12), 1121–1136. [doi:10.1007/s00607-013-0324-2](https://doi.org/10.1007/s00607-013-0324-2).
 - Nordam, T., and Duran, R. (2020). Numerical integrators for Lagrangian oceanography. *Geoscientific Model Development*, 13(12), 5935–5957. [doi:10.5194/gmd-13-5935-2020](https://doi.org/10.5194/gmd-13-5935-2020).

@@ -8,6 +8,10 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <thread>
+#ifdef __linux__
+#include <sched.h>
+#endif
 #include <utility>
 #include "OceanModelAdapters/ROMSAdapter.hpp"
 #include "JulianDate.hpp"
@@ -150,6 +154,14 @@ int Wacomm::run(double &time, double&part, double&cuda, int &nParticles, int &id
         // If a GPU is not present, or a problem occurred, set the number of GPUs as 0;
         num_gpus = 0;
     }
+
+    // Without a run-level assignment this process uses every visible device
+    if (num_gpus > 0 && deviceForcing->devices.empty()) {
+        deviceForcing->devices = NumericalHelpers::deviceAssignment(num_gpus, 0, 1);
+    }
+
+    // From here on, num_gpus counts the devices this process uses
+    if (num_gpus > 0) num_gpus = (int) deviceForcing->devices.size();
 #endif
 
     // Get the size of the time axis
@@ -487,7 +499,7 @@ int Wacomm::run(double &time, double&part, double&cuda, int &nParticles, int &id
                 size_t count = NumericalHelpers::partitionCount(localCount, num_gpus, gidx);
                 size_t offset = NumericalHelpers::partitionOffset(localCount, num_gpus, gidx);
 
-                gpuErrchk(cudaSetDevice(gidx));
+                gpuErrchk(cudaSetDevice(deviceForcing->devices[gidx]));
                 gpuErrchk(cudaStreamCreate(&streams[gidx]));
                 gpuErrchk(cudaEventCreate(&starts[gidx]));
                 gpuErrchk(cudaEventCreate(&stops[gidx]));
@@ -530,7 +542,7 @@ int Wacomm::run(double &time, double&part, double&cuda, int &nParticles, int &id
                 size_t count = NumericalHelpers::partitionCount(localCount, num_gpus, gidx);
                 size_t offset = NumericalHelpers::partitionOffset(localCount, num_gpus, gidx);
 
-                gpuErrchk(cudaSetDevice(gidx));
+                gpuErrchk(cudaSetDevice(deviceForcing->devices[gidx]));
                 if (count > 0) {
                     gpuErrchk(cudaMemcpyAsync(&particlesHost[offset], sectionDevice[gidx], count * sizeof(struct particle_data),
                                               cudaMemcpyDeviceToHost, streams[gidx]));
@@ -867,8 +879,8 @@ static void releaseDevice(WacommVariables &d) {
 
 DeviceForcing::~DeviceForcing() {
 #ifdef USE_CUDA
-    for (size_t i=0; i<gpus.size(); i++) {
-        if (cudaSetDevice((int) i) == cudaSuccess) releaseDevice(gpus[i]);
+    for (size_t i=0; i<gpus.size() && i<devices.size(); i++) {
+        if (cudaSetDevice(devices[i]) == cudaSuccess) releaseDevice(gpus[i]);
     }
 #endif
 }
@@ -885,11 +897,16 @@ double Wacomm::uploadForcing(int num_gpus) {
     // Elements of one record of each time-dependent field; records are contiguous along the time axis
     size_t zetaRecord = eta * xi, rhoRecord = sRho * eta * xi, wRecord = sW * eta * xi;
 
+    // A caller without an assignment, such as a component test, uses the first num_gpus devices
+    if (device.devices.size() != (size_t) num_gpus) {
+        device.devices = NumericalHelpers::deviceAssignment(num_gpus, 0, 1);
+    }
+
     // Another grid or device count makes the resident arrays unusable
     if (device.gpus.size() != (size_t) num_gpus || device.eta != eta || device.xi != xi ||
         device.sRho != sRho || device.sW != sW) {
         for (size_t i = 0; i < device.gpus.size(); i++) {
-            gpuErrchk(cudaSetDevice((int) i));
+            gpuErrchk(cudaSetDevice(device.devices[i]));
             releaseDevice(device.gpus[i]);
         }
         device.gpus.assign(num_gpus, WacommVariables{});
@@ -910,8 +927,13 @@ double Wacomm::uploadForcing(int num_gpus) {
     size_t uploadCount = reuse ? records - 1 : records;
     size_t capacity = std::max(device.capacity, records);
 
-    for (int i = 0; i < num_gpus; i++) {
-        gpuErrchk(cudaSetDevice(i));
+    /*
+     * Each used GPU receives the same window. The copies are synchronous, so one host thread per device
+     * lets the uploads to different GPUs proceed concurrently instead of one device after another; every
+     * thread selects its own device and writes only its arrays.
+     */
+    auto uploadDevice = [&](int i) {
+        gpuErrchk(cudaSetDevice(device.devices[i]));
         WacommVariables &d = device.gpus[i];
 
         // Static grid arrays and the configuration are allocated once per grid
@@ -989,6 +1011,40 @@ double Wacomm::uploadForcing(int num_gpus) {
         if (waveModelAdapter) {
             gpuErrchk(cudaMemcpy(d.stokesUDevice, waveModelAdapter->StokesU(), stokesSize * sizeof(float), cudaMemcpyHostToDevice));
             gpuErrchk(cudaMemcpy(d.stokesVDevice, waveModelAdapter->StokesV(), stokesSize * sizeof(float), cudaMemcpyHostToDevice));
+        }
+    };
+    if (num_gpus == 1) {
+        uploadDevice(0);
+    } else {
+        /*
+         * Copies from pageable memory are staged by the host CPU, so upload threads confined to fewer cores
+         * than devices, as those of an MPI rank with one OpenMP thread or of the bound OpenMP master thread
+         * are, upload one device after another. Page-locking the uploaded records of the time-dependent
+         * fields for the duration of the upload lets every device read them by DMA. Registration costs a
+         * pass over the records, so threads free to run on enough cores keep pageable copies. Registration
+         * that fails, for example under a low locked-memory limit, leaves that field pageable; the uploaded
+         * values are the same either way.
+         */
+        bool pin = true;
+#ifdef __linux__
+        cpu_set_t allowed;
+        if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) pin = CPU_COUNT(&allowed) < num_gpus;
+#endif
+        float *hostFields[5] = {oceanModelAdapter->Zeta(), oceanModelAdapter->U(), oceanModelAdapter->V(),
+                                oceanModelAdapter->W(), oceanModelAdapter->AKT()};
+        size_t recordSize[5] = {zetaRecord, rhoRecord, rhoRecord, wRecord, wRecord};
+        bool registered[5] = {false, false, false, false, false};
+        for (int f = 0; f < 5 && pin; f++) {
+            registered[f] = cudaHostRegister(hostFields[f] + uploadFirst * recordSize[f],
+                                             uploadCount * recordSize[f] * sizeof(float),
+                                             cudaHostRegisterPortable) == cudaSuccess;
+            if (!registered[f]) cudaGetLastError();
+        }
+        std::vector<std::thread> uploads;
+        for (int i = 0; i < num_gpus; i++) uploads.emplace_back(uploadDevice, i);
+        for (auto &upload : uploads) upload.join();
+        for (int f = 0; f < 5; f++) {
+            if (registered[f]) gpuErrchk(cudaHostUnregister(hostFields[f] + uploadFirst * recordSize[f]));
         }
     }
 

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <set>
+#include <vector>
 #include <string>
 
 int main() {
@@ -108,4 +109,30 @@ int main() {
     assert(std::string(NumericalHelpers::RANDOM_KEY_SCHEME)=="ordered-splitmix64-v2");
     assert(NumericalHelpers::uniform(5489, 7, 3600, 2, 0) == 0x1.bd90c6590112ep-1);
     assert(NumericalHelpers::uniform(0, 0, 0, 0, 0) == 0x1.e2b96a69ad7f4p-2);
+
+    // GPU assignment: every visible device is used once all ranks of a node are counted, each rank
+    // gets at least one device, and ranks share devices only when they outnumber them.
+    using Devices=std::vector<int>;
+    assert(NumericalHelpers::deviceAssignment(0,0,1).empty());
+    assert(NumericalHelpers::deviceAssignment(4,0,1)==(Devices{0,1,2,3}));
+    assert(NumericalHelpers::deviceAssignment(4,1,2)==(Devices{1,3}));
+    assert(NumericalHelpers::deviceAssignment(4,2,3)==(Devices{2}));
+    assert(NumericalHelpers::deviceAssignment(4,0,3)==(Devices{0,3}));
+    assert(NumericalHelpers::deviceAssignment(4,5,32)==(Devices{1}));
+    assert(NumericalHelpers::deviceAssignment(1,7,8)==(Devices{0}));
+    assert(NumericalHelpers::deviceAssignment(4,2,2).empty());
+    for (int visible=1;visible<=8;visible++) {
+        for (int ranks=1;ranks<=40;ranks++) {
+            std::vector<int> users(visible,0);
+            for (int rank=0;rank<ranks;rank++) {
+                Devices devices=NumericalHelpers::deviceAssignment(visible,rank,ranks);
+                assert(!devices.empty());
+                for (int device : devices) users[device]++;
+            }
+            for (int device=0;device<visible;device++) {
+                assert(users[device]>=1);
+                assert(users[device]<=(ranks+visible-1)/visible);
+            }
+        }
+    }
 }

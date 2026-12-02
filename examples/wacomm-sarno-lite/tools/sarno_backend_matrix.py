@@ -110,14 +110,21 @@ def prepare(root, rate, forcing, builds, nodes=1, io_async=False, launch_prefix=
     (provenance / "suite.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
-def launch_command(build, p, n, binary, bind, environment=None, nodes=1, prefix=(), spare=0):
+def launch_command(build, p, n, binary, bind, environment=None, nodes=1, prefix=(), spare=0, package_cores=0):
     """Return the command line; MPI builds always go through mpirun so p=1 includes MPI start-up.
     prefix (for example numactl --interleave=all) runs each process, inside mpirun for MPI builds.
-    spare binds each bound rank to that many cores beyond its n threads, for example for a reading thread."""
+    spare binds each bound rank to that many cores beyond its n threads, for example for a reading thread.
+    package_cores, when positive, is the core count of one CPU package: Open MPI 5 refuses to bind a rank
+    to cores of two packages, so such a rank is placed by node and left unbound, and OMP_PLACES=cores
+    still pins its threads one per core."""
     if "mpi" not in build:
         return [*prefix, str(binary), "wacomm-sarno-lite-6h.json"]
     command = ["mpirun", "-np", str(p)]
-    if nodes > 1:
+    if bind and package_cores > 0 and n + spare > package_cores:
+        if p % nodes:
+            raise ValueError(f"{p} MPI processes do not divide evenly over {nodes} nodes")
+        command += ["--map-by", f"ppr:{p // nodes}:node", "--bind-to", "none"]
+    elif nodes > 1:
         # Under Slurm, Open MPI 4 binds slot:PE=n against one CPU per remote daemon;
         # ppr places the same number of ranks on every node instead.
         if p % nodes:
@@ -136,7 +143,8 @@ def launch_command(build, p, n, binary, bind, environment=None, nodes=1, prefix=
     return command + [*prefix, str(binary), "wacomm-sarno-lite-6h.json"]
 
 
-def run_one(root, forcing, build, p, n, g, label, binary, bind, python, prune, nodes=1, prefix=(), spare=0):
+def run_one(root, forcing, build, p, n, g, label, binary, bind, python, prune, nodes=1, prefix=(), spare=0,
+            package_cores=0):
     sample = root / tuple_name(build, p, n, g) / f"sample-{label}"
     reference = root / tuple_name(*REFERENCE) / "sample-warmup"
     verdict = sample / "verdict.txt"
@@ -152,7 +160,7 @@ def run_one(root, forcing, build, p, n, g, label, binary, bind, python, prune, n
                        CUDA_VISIBLE_DEVICES=",".join(str(i) for i in range(g)) if g else "-1")
     if bind:
         environment.update(OMP_PLACES="cores", OMP_PROC_BIND="close")
-    command = launch_command(build, p, n, binary, bind, environment, nodes, prefix, spare)
+    command = launch_command(build, p, n, binary, bind, environment, nodes, prefix, spare, package_cores)
     (sample / "command.txt").write_text(" ".join(command) + "\n")
     start = time.monotonic()
     with open(sample / "stdout.txt", "w") as out, open(sample / "stderr.txt", "w") as err:
@@ -202,7 +210,10 @@ def run(args):
     if args.spare_cores < 0:
         raise ValueError("--spare-cores must not be negative")
     prepare(root, args.rate, args.forcing, builds, args.nodes, args.io_async, prefix, args.io_prefetch, args.spare_cores)
-    common = (root, args.forcing, args.bind, args.python, args.prune_snapshots, args.nodes, prefix, args.spare_cores)
+    if args.package_cores < 0:
+        raise ValueError("--package-cores must not be negative")
+    common = (root, args.forcing, args.bind, args.python, args.prune_snapshots, args.nodes, prefix, args.spare_cores,
+              args.package_cores)
 
     def one(config, label):
         build, p, n, g = config
@@ -217,6 +228,13 @@ def run(args):
         for index in range(len(configs)):
             one(configs[(index + offset) % len(configs)], str(block))
     print("DONE", flush=True)
+
+
+def separate_lines(stdout):
+    """Restore the line break before every log4cplus time stamp (%y-%m-%d %H:%M:%S,%Q). Ranks share one
+    output stream, so another rank's line can start right after a value, before its newline, as in
+    '0.0187679' + '26-12-02 10:00:00,123 ...'. The stamp has fixed separators, so the split is unique."""
+    return re.sub(r"(?<=\S)(?=\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},)", "\n", stdout)
 
 
 def solver_intervals(stdout, p, n, g, build):
@@ -234,10 +252,21 @@ def solver_intervals(stdout, p, n, g, build):
     return [t for _, _, t in values]
 
 
-def suite(root):
-    """Collect medians of valid measured samples for every tuple of one suite."""
+def failure_cause(directory):
+    """Last error line a failed sample wrote, for the record of a tuple without valid samples."""
+    for sample in sorted(directory.glob("sample-*"), reverse=True):
+        lines = [line.strip() for line in (sample / "stderr.txt").read_text(errors="replace").splitlines()
+                 if "ERROR" in line or "error" in line] if (sample / "stderr.txt").exists() else []
+        if lines:
+            return lines[0][:200]
+    return "no error line"
+
+
+def suite(root, allow_failed=False):
+    """Collect medians of valid measured samples for every tuple of one suite. With allow_failed, a tuple
+    without valid samples is listed under failed with its error instead of stopping the collection."""
     root = Path(root)
-    rows, reference = [], root / tuple_name(*REFERENCE) / "sample-warmup"
+    rows, failed, reference = [], [], root / tuple_name(*REFERENCE) / "sample-warmup"
     for directory in sorted(root.glob("*_p*_n*_g*")):
         build, p, n, g = re.fullmatch(r"(.+)_p(\d+)_n(\d+)_g(\d+)", directory.name).groups()
         p, n, g = int(p), int(n), int(g)
@@ -249,16 +278,26 @@ def suite(root):
                 report = json.loads((sample / "validation.json").read_text())
                 if not report["equivalence_passed"] or Path(report["reference"]).resolve() != reference.resolve():
                     raise ValueError(report.get("error", "wrong reference"))
-                stdout = (sample / "stdout.txt").read_text()
-                solver.append(math.fsum(solver_intervals(stdout, p, n, g, build)))
+                stdout = separate_lines((sample / "stdout.txt").read_text())
+                seconds = math.fsum(solver_intervals(stdout, p, n, g, build))
                 timing = (sample / "time.txt").read_text()
-                application.append(float(re.search(r"elapsed_seconds=([0-9.]+)", timing).group(1)))
-                memory.append(int(re.search(r"maxrss_kb=(\d+)", timing).group(1)))
-                parts.append({k: math.fsum(float(x) for x in re.findall(v, stdout)) for k, v in COMPONENTS.items()})
-                particles = [int(x) for x in re.findall(r"Total particles: (\d+)", stdout)]
+                elapsed = float(re.search(r"elapsed_seconds=([0-9.]+)", timing).group(1))
+                rss = int(re.search(r"maxrss_kb=(\d+)", timing).group(1))
+                part = {k: math.fsum(float(x) for x in re.findall(v, stdout)) for k, v in COMPONENTS.items()}
+                counts = [int(x) for x in re.findall(r"Total particles: (\d+)", stdout)]
+                # A sample counts only when every value parsed, so the lists stay aligned per sample
+                solver.append(seconds)
+                application.append(elapsed)
+                memory.append(rss)
+                parts.append(part)
+                particles = counts
             except (ValueError, OSError, KeyError, AttributeError) as error:
                 rejected.append(f"{sample.name}: {error}")
         if not solver:
+            if allow_failed and (build, p, n, g) != REFERENCE:
+                failed.append({"build": build, "family": FAMILIES[build], "mpi_processes": p, "openmp_threads": n,
+                               "gpus": g, "rejected": rejected, "cause": failure_cause(directory)})
+                continue
             raise ValueError(f"{directory.name}: no valid samples ({'; '.join(rejected)})")
         rows.append({"build": build, "family": FAMILIES[build], "mpi_processes": p, "openmp_threads": n, "gpus": g,
                      "cpu_workers": p * n, "solver_seconds": solver, "application_seconds": application,
@@ -280,7 +319,7 @@ def suite(root):
             "io_async": provenance.get("io_async", False), "launch_prefix": provenance.get("launch_prefix", []),
             "io_prefetch": provenance.get("io_prefetch", False), "spare_cores": provenance.get("spare_cores", 0),
             "baseline_solver_seconds": base["solver_median"], "baseline_application_seconds": base["application_median"],
-            "rows": rows}
+            "rows": rows, "failed": failed}
 
 
 def best(rows, key, gpus=None):
@@ -447,12 +486,16 @@ def main():
     execute.add_argument("--io-prefetch", action="store_true", help="set io.prefetch=true in the suite configuration")
     execute.add_argument("--spare-cores", type=int, default=0,
                          help="with --bind, bind each MPI rank to this many cores beyond its OpenMP threads")
+    execute.add_argument("--package-cores", type=int, default=0,
+                         help="with --bind, cores of one CPU package; a rank needing more runs unbound by node (Open MPI 5)")
     execute.add_argument("--interleave", action="store_true",
                          help="run every process under numactl --interleave=all (Linux NUMA page interleaving)")
     collect = commands.add_parser("collect", help="summarize validated suites")
     collect.add_argument("--suite", action="append", required=True, metavar="LABEL=ROOT")
     collect.add_argument("--output", type=Path, required=True)
     collect.add_argument("--no-figures", action="store_true")
+    collect.add_argument("--allow-failed", action="store_true",
+                         help="list tuples without valid samples under failed instead of stopping")
     args = parser.parse_args()
     try:
         if args.command == "run":
@@ -461,7 +504,7 @@ def main():
         suites = {}
         for item in args.suite:
             name, root = item.split("=", 1)
-            suites[name] = suite(root)
+            suites[name] = suite(root, args.allow_failed)
         args.output.mkdir(parents=True, exist_ok=True)
         for data in suites.values():
             data["best_solver"] = label(best(data["rows"], "solver_median"))
@@ -484,6 +527,9 @@ def main():
                       f"{len(r['solver_seconds'])} | {r['solver_median']:.3f} | {r['solver_range'][0]:.3f}–"
                       f"{r['solver_range'][1]:.3f} | {r['speedup']:.2f}× | {efficiency} | {r['application_median']:.2f} | "
                       f"{r['max_rss_kib_median'] / 2**20:.2f} |")
+            for f in data["failed"]:
+                print(f"| {f['family']} | {f['mpi_processes']} | {f['openmp_threads']} | {f['gpus']} | 0 | failed: "
+                      f"{f['cause']} | | | | | |")
             print(f"\nFastest solver: {data['best_solver']}; fastest CPU-only solver: {data['best_cpu_solver']}; "
                   f"fastest application: {data['best_application']}\n")
     except (ValueError, OSError, KeyError) as error:

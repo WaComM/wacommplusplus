@@ -46,7 +46,11 @@ class DeviceForcing {
     public:
         ~DeviceForcing();
 
-        // Device arrays, one set per GPU
+        // CUDA ordinals of the GPUs this process uses (NumericalHelpers::deviceAssignment);
+        // empty until assigned, and then every visible device is used
+        std::vector<int> devices;
+
+        // Device arrays, one set per used GPU, in the order of devices
         std::vector<WacommVariables> gpus;
 
         // Records allocated for each time-dependent ocean field, and records of the resident window
@@ -80,7 +84,7 @@ class Wacomm {
 
         int run(double &time, double&part, double&cuda, int &nParticles, int &idx);
 
-        // Make the window's forcing resident on every GPU; returns the seconds spent
+        // Make the window's forcing resident on every used GPU, concurrently; returns the seconds spent
         double uploadForcing(int num_gpus);
 
     private:

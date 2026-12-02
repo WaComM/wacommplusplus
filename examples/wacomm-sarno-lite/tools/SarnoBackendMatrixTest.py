@@ -6,8 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sarno_backend_matrix import INTERVALS, best, launch_command, parse_config, prepare, suite
+from sarno_backend_matrix import INTERVALS, best, launch_command, parse_config, prepare, separate_lines, suite
 from backend_matrix_compare import compare, load, split_specification, tuple_label
+import backend_matrix_grid
 
 
 def sample(root, build, p, n, g, label, seconds, application=None, reference=None, runtime=None):
@@ -73,9 +74,49 @@ def machine_comparison(directory):
     assert split_specification("W=/r/x.json") == ("W", "/r/x.json", "")
 
 
+def grid_views(directory):
+    # The grid pools suites in listed order, keeps each row's own speedup, and refuses mixed release rates.
+    def results(name, rate, rows, nodes=1):
+        path = directory / f"grid-{name}.json"
+        rows = [{"build": b, "family": f, "mpi_processes": p, "openmp_threads": n, "gpus": g, "cpu_workers": p * n,
+                 "solver_median": s, "application_median": s + 5, "speedup": 8.0 / s} for b, f, p, n, g, s in rows]
+        path.write_text(json.dumps({"suites": {name: {"particles_per_hour": rate, "host": "gn01.e4", "nodes": nodes,
+                                                      "rows": [{"build": "serial", "family": "Serial",
+                                                                "mpi_processes": 1, "openmp_threads": 1, "gpus": 0,
+                                                                "cpu_workers": 1, "solver_median": 8.0,
+                                                                "application_median": 13.0, "speedup": 1.0}] + rows}}}))
+        return path
+
+    after = results("after", 100, [("cuda", "CUDA", 1, 1, 1, 1.0), ("mpi-omp", "MPI+OpenMP", 2, 2, 0, 2.5)])
+    older = results("older", 100, [("cuda", "CUDA", 1, 1, 1, 4.0), ("omp-cuda", "OpenMP+CUDA", 1, 4, 2, 2.0)])
+    wide = results("wide", 100, [("mpi-omp-cuda", "MPI+OpenMP+CUDA", 8, 8, 1, 0.5)], nodes=2)
+    rows, rate = backend_matrix_grid.load([str(after), str(older), str(wide)])
+    assert rate == 100 and ("serial", 1, 1, 0) not in rows, rows
+    assert rows["cuda", 1, 1, 1]["solver_median"] == 1.0 and rows["cuda", 1, 1, 1]["suite"] == "after"
+    assert rows["omp-cuda", 1, 4, 2]["suite"] == "older" and rows["mpi-omp-cuda", 8, 8, 1]["nodes"] == 2
+    assert backend_matrix_grid.load([f"{after}:after"])[0].keys() == {("cuda", 1, 1, 1), ("mpi-omp", 2, 2, 0)}
+    other = results("other", 1000, [("cuda", "CUDA", 1, 1, 1, 1.0)])
+    assert rejected(lambda: backend_matrix_grid.load([str(after), str(other)])), "mixed release rates accepted"
+    assert backend_matrix_grid.shade(1.0, 64) == backend_matrix_grid.RAMP[0]
+    assert backend_matrix_grid.shade(64.0, 64) == backend_matrix_grid.RAMP[-1]
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        return
+    before, _ = backend_matrix_grid.load([str(older)])
+    output = directory / "grid"
+    output.mkdir()
+    names = [path.name for path in backend_matrix_grid.figures(rows, rate, output, "T", before)]
+    assert names == ["hybrid-grid.svg", "gpu-scaling.svg", "cpu-scaling.svg", "before-after.svg"], names
+    assert "4.00× faster" in (output / "before-after.svg").read_text()
+    # The two-node tuple stays in the grid but not in the one-node GPU scaling lines
+    assert "8×8" not in (output / "gpu-scaling.svg").read_text()
+
+
 def main():
     with tempfile.TemporaryDirectory() as temporary:
         machine_comparison(Path(temporary))
+        grid_views(Path(temporary))
         root = Path(temporary) / "suite"
         (root / "provenance").mkdir(parents=True)
         (root / "provenance/particles-per-hour.txt").write_text("100000\n")
@@ -138,6 +179,13 @@ def main():
         assert launch_command("mpi-omp", 2, 6, "w", True, spare=1)[3:5] == ["--map-by", "slot:PE=7"]
         assert launch_command("mpi-omp", 8, 13, "w", True, nodes=4, spare=1)[3:5] == ["--map-by", "ppr:2:node:PE=14"]
         assert launch_command("mpi", 2, 1, "w", False, spare=1)[3:5] == ["--bind-to", "none"]
+        # Open MPI 5 refuses a binding across packages: such ranks run unbound, placed by node
+        assert launch_command("mpi-omp", 1, 32, "w", True, package_cores=16)[3:7] == ["--map-by", "ppr:1:node",
+                                                                                       "--bind-to", "none"]
+        assert launch_command("mpi-omp", 4, 32, "w", True, nodes=4, package_cores=16)[3:7] == [
+            "--map-by", "ppr:1:node", "--bind-to", "none"]
+        assert launch_command("mpi-omp", 2, 16, "w", True, package_cores=16)[3:5] == ["--map-by", "slot:PE=16"]
+        assert launch_command("mpi-omp", 1, 32, "w", True)[3:5] == ["--map-by", "slot:PE=32"]
         assert launch_command("mpi", 4, 1, "w", False, nodes=2)[3:7] == ["--map-by", "ppr:2:node", "--bind-to", "none"]
         try:
             launch_command("mpi", 3, 1, "w", True, nodes=2)
@@ -155,6 +203,17 @@ def main():
         text = (root / "cuda_p1_n1_g1/sample-1/stdout.txt").read_text().replace("CUDA 1 device", "CUDA 0 device")
         (root / "cuda_p1_n1_g1/sample-1/stdout.txt").write_text(text)
         assert rejected(lambda: suite(root)), "missing GPU accepted"
+        shutil.rmtree(root / "cuda_p1_n1_g1")
+        # Another rank's stamped line glued to a value is split off again, before parsing
+        sample(root, "cuda", 1, 1, 1, "1", 4)
+        path = root / "cuda_p1_n1_g1/sample-1/stdout.txt"
+        path.write_text(path.read_text().replace("EVALUATE sec: 0.02\n", "EVALUATE sec: 0.0226-12-02 10:00:00,123 INFO  WaComM - 3: x\n"))
+        row = next(r for r in suite(root)["rows"] if r["build"] == "cuda")
+        assert abs(row["components_median"]["concentration_seconds"] - 0.02) < 1e-15, row
+        assert separate_lines("a 26-12-02 10:00:00,1 b") == "a 26-12-02 10:00:00,1 b"
+        # A component that still does not parse rejects the whole sample, not only that value
+        path.write_text(path.read_text().replace("SETUP sec: 0.01", "SETUP sec: 0.01-5", 1))
+        assert rejected(lambda: suite(root)), "unparseable component accepted"
 
 
 if __name__ == "__main__":

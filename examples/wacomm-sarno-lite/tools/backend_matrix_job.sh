@@ -8,6 +8,7 @@
 #   sunbow          AMD Ryzen 9 9900X (12 cores, SMT), RTX PRO 6000 Blackwell, sm_120, no Slurm
 #   purplejeans-gn  PurpleJeans low-gn: 2 x Xeon Gold 5218 (32 cores), 4 x V100-SXM2, sm_70
 #   purplejeans-wn  PurpleJeans low-wn: 2 x Xeon Gold 5218 (32 cores), CPU only
+#   purplejeans-ompi5  PurpleJeans low-gn with GCC 8.5.0, Open MPI 5.0.11, and CUDA 12.8.0
 #   local           the compilers on PATH (CPU builds only)
 # CONFIG is BUILD:P:N:G as in sarno_backend_matrix.py; the build trees are build-PROFILE-BUILD.
 # Benchmarks bind ranks and threads to physical cores (OMP_PLACES=cores), so P*N must not exceed
@@ -32,6 +33,7 @@ shift 2
 
 cuda_home=
 arch=
+package_cores=0
 cores=$(getconf _NPROCESSORS_ONLN)
 case $profile in
     rainbow)
@@ -69,6 +71,28 @@ case $profile in
         cores=32
         python=${WACOMM_PYTHON:-$HOME/devel/wacomm-py311/bin/python}
         forcing=${WACOMM_FORCING:-$HOME/devel/matrix/forcing} ;;
+    purplejeans-ompi5)
+        # PurpleJeans low-gn with the site GCC 8.5.0 / Open MPI 5.0.11 / CUDA 12.8.0 stack. On one node
+        # ranks use shared memory (ob1 PML, sm BTL). Across nodes they use InfiniBand through the UCX PML:
+        # its UCX 1.23 works, unlike the UCX under Open MPI 4.1.4. Every node also has docker and libvirt
+        # bridges with the same addresses, on which the TCP BTL paired the wrong peers ("received
+        # unexpected process identifier"), so the PRRTE daemons use eth0 and TCP, if selected, ib0.
+        # HCOLL stays off as in the profiles above.
+        module load gcc-8.5.0/ompi-5.0.11 nvidia/cuda-12.8.0
+        cuda_home=$(dirname "$(dirname "$(readlink -f "$(command -v nvcc)")")")
+        arch=70
+        if [ "${SLURM_JOB_NUM_NODES:-1}" -gt 1 ]; then
+            export OMPI_MCA_pml=ucx OMPI_MCA_btl=self,sm
+        else
+            export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm
+        fi
+        export OMPI_MCA_coll_hcoll_enable=0 OMPI_MCA_btl_tcp_if_include=ib0 PRTE_MCA_oob_tcp_if_include=eth0
+        # Open MPI 5 will not bind one rank to cores of both 16-core packages
+        package_cores=16
+        export CC=gcc CXX=g++ OMPI_CC=gcc OMPI_CXX=g++
+        cores=32
+        python=${WACOMM_PYTHON:-$HOME/devel/wacomm-py311/bin/python}
+        forcing=${WACOMM_FORCING:-$HOME/devel/matrix/forcing} ;;
     local)
         export CC=${CC:-cc} CXX=${CXX:-c++}
         python=${WACOMM_PYTHON:-python3}
@@ -95,7 +119,7 @@ if [ -n "$cuda_home" ]; then
     nvcc --version | tail -1
     nvidia-smi --query-gpu=index,name,pci.bus_id,driver_version,memory.total,compute_cap --format=csv
 fi
-env | grep -E "^OMPI_MCA_|^SLURM_JOB_(NODELIST|NUM_NODES|CPUS)" | sort || true
+env | grep -E "^OMPI_MCA_|^PRTE_MCA_|^UCX_|^SLURM_JOB_(NODELIST|NUM_NODES|CPUS)" | sort || true
 
 builds_of_profile() {
     echo serial omp mpi mpi-omp
@@ -175,6 +199,7 @@ bench() {
     echo "suite=$matrix_root/$suite rate=$rate options=${WACOMM_MATRIX_OPTIONS:-none} forcing=$forcing"
     "$python" -I examples/wacomm-sarno-lite/tools/sarno_backend_matrix.py run --root "$matrix_root/$suite" \
         --rate "$rate" --blocks 3 --forcing "$forcing" --prune-snapshots --bind --nodes "${SLURM_JOB_NUM_NODES:-1}" \
+        --package-cores "$package_cores" \
         --python "$python" "${arguments[@]}"
 }
 

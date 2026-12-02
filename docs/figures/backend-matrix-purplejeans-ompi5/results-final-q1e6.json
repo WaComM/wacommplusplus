@@ -1,0 +1,747 @@
+{
+  "schema": "wacomm-sarno-backend-matrix-v1",
+  "estimator": "median of valid measured samples; solver = sum of five solver intervals timed on rank 0 between MPI barriers (s); application = launcher wall time (s)",
+  "suites": {
+    "best-1n": {
+      "root": "data/matrix-purplejeans-ompi5/pj5-wacomm-pinfix-best-1n-q1000000",
+      "particles_per_hour": 1000000,
+      "host": "gn01.e4.cluster",
+      "nodes": 1,
+      "platform": "Linux-4.18.0-553.104.1.el8_10.x86_64-x86_64-with-glibc2.28",
+      "revision": "24a157b171ee1cf15362b4bf658f34866e52bf7e",
+      "working_tree_patch_bytes": 35868,
+      "io_async": false,
+      "launch_prefix": [],
+      "io_prefetch": false,
+      "spare_cores": 0,
+      "baseline_solver_seconds": 1091.662152022,
+      "baseline_application_seconds": 1102.199,
+      "rows": [
+        {
+          "build": "serial",
+          "family": "Serial",
+          "mpi_processes": 1,
+          "openmp_threads": 1,
+          "gpus": 0,
+          "cpu_workers": 1,
+          "solver_seconds": [
+            1091.662152022,
+            1088.482268401,
+            1096.261268978
+          ],
+          "application_seconds": [
+            1102.199,
+            1099.565,
+            1106.842
+          ],
+          "solver_median": 1091.662152022,
+          "solver_range": [
+            1088.482268401,
+            1096.261268978
+          ],
+          "application_median": 1102.199,
+          "max_rss_kib_median": 4797392,
+          "components_median": {
+            "host_to_device_seconds": 0.0,
+            "gpu_section_seconds": 0.0,
+            "concentration_seconds": 0.3296111,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 4.782582968,
+            "forcing_max_seconds": 4.782582968,
+            "forcing_wait_seconds": 2.3040000000000003e-06,
+            "forcing_read_seconds": 3.6096190000000004,
+            "forcing_normalize_seconds": 0.1045732,
+            "forcing_boundary_seconds": 1.074897,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.004551878,
+            "output_seconds": 5.262812,
+            "flush_seconds": 1.511e-06,
+            "run_seconds": 1102.19
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 1.0,
+          "application_speedup": 1.0,
+          "cpu_efficiency": 1.0
+        },
+        {
+          "build": "omp",
+          "family": "OpenMP",
+          "mpi_processes": 1,
+          "openmp_threads": 32,
+          "gpus": 0,
+          "cpu_workers": 32,
+          "solver_seconds": [
+            48.490994457,
+            48.613608602,
+            48.448741025000004
+          ],
+          "application_seconds": [
+            57.779,
+            58.286,
+            57.582
+          ],
+          "solver_median": 48.490994457,
+          "solver_range": [
+            48.448741025000004,
+            48.613608602
+          ],
+          "application_median": 57.779,
+          "max_rss_kib_median": 4813912,
+          "components_median": {
+            "host_to_device_seconds": 0.0,
+            "gpu_section_seconds": 0.0,
+            "concentration_seconds": 0.08966944,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 3.803907609,
+            "forcing_max_seconds": 3.803907609,
+            "forcing_wait_seconds": 2.072e-06,
+            "forcing_read_seconds": 3.568672,
+            "forcing_normalize_seconds": 0.03212596,
+            "forcing_boundary_seconds": 0.1962026,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.0052464040000000005,
+            "output_seconds": 5.3455770000000005,
+            "flush_seconds": 1.867e-06,
+            "run_seconds": 57.7634
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 22.512678163159663,
+          "application_speedup": 19.076117620588796,
+          "cpu_efficiency": 0.7035211925987395
+        },
+        {
+          "build": "mpi-omp",
+          "family": "MPI+OpenMP",
+          "mpi_processes": 2,
+          "openmp_threads": 16,
+          "gpus": 0,
+          "cpu_workers": 32,
+          "solver_seconds": [
+            49.816618705,
+            49.863504257,
+            49.757838245
+          ],
+          "application_seconds": [
+            59.911,
+            59.568,
+            59.503
+          ],
+          "solver_median": 49.816618705,
+          "solver_range": [
+            49.757838245,
+            49.863504257
+          ],
+          "application_median": 59.568,
+          "max_rss_kib_median": 5014788,
+          "components_median": {
+            "host_to_device_seconds": 0.0,
+            "gpu_section_seconds": 0.0,
+            "concentration_seconds": 0.1063433,
+            "distribute_seconds": 0.9358043,
+            "collect_seconds": 0.4516879,
+            "forcing_seconds": 3.685740427,
+            "forcing_max_seconds": 3.863305134,
+            "forcing_wait_seconds": 2.275e-06,
+            "forcing_read_seconds": 3.508108,
+            "forcing_normalize_seconds": 0.03258326,
+            "forcing_boundary_seconds": 0.1449437,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.004240771,
+            "output_seconds": 5.143112,
+            "flush_seconds": 1.443e-06,
+            "run_seconds": 58.9724
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 21.91361397863063,
+          "application_speedup": 18.503206419554125,
+          "cpu_efficiency": 0.6848004368322071
+        },
+        {
+          "build": "mpi-omp",
+          "family": "MPI+OpenMP",
+          "mpi_processes": 4,
+          "openmp_threads": 8,
+          "gpus": 0,
+          "cpu_workers": 32,
+          "solver_seconds": [
+            50.052316347,
+            50.075721685,
+            50.293504121
+          ],
+          "application_seconds": [
+            60.259,
+            59.999,
+            62.662
+          ],
+          "solver_median": 50.075721685,
+          "solver_range": [
+            50.052316347,
+            50.293504121
+          ],
+          "application_median": 60.259,
+          "max_rss_kib_median": 4852904,
+          "components_median": {
+            "host_to_device_seconds": 0.0,
+            "gpu_section_seconds": 0.0,
+            "concentration_seconds": 0.1657326,
+            "distribute_seconds": 0.9793937,
+            "collect_seconds": 0.4721581,
+            "forcing_seconds": 3.594894153,
+            "forcing_max_seconds": 3.928385789,
+            "forcing_wait_seconds": 2.831e-06,
+            "forcing_read_seconds": 3.334532,
+            "forcing_normalize_seconds": 0.04034867,
+            "forcing_boundary_seconds": 0.2199935,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.005161817,
+            "output_seconds": 5.691834,
+            "flush_seconds": 1.71e-06,
+            "run_seconds": 59.6367
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 21.800228040427893,
+          "application_speedup": 18.29102706649629,
+          "cpu_efficiency": 0.6812571262633716
+        },
+        {
+          "build": "cuda",
+          "family": "CUDA",
+          "mpi_processes": 1,
+          "openmp_threads": 1,
+          "gpus": 1,
+          "cpu_workers": 1,
+          "solver_seconds": [
+            4.443255124,
+            4.4830829,
+            4.463221839
+          ],
+          "application_seconds": [
+            15.614,
+            15.133,
+            15.013
+          ],
+          "solver_median": 4.463221839,
+          "solver_range": [
+            4.443255124,
+            4.4830829
+          ],
+          "application_median": 15.133,
+          "max_rss_kib_median": 4935272,
+          "components_median": {
+            "host_to_device_seconds": 1.198069,
+            "gpu_section_seconds": 1.4592979,
+            "concentration_seconds": 0.3237611,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 4.771650264,
+            "forcing_max_seconds": 4.771650264,
+            "forcing_wait_seconds": 1.759e-06,
+            "forcing_read_seconds": 3.6364449999999997,
+            "forcing_normalize_seconds": 0.1039574,
+            "forcing_boundary_seconds": 1.029617,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.004675431,
+            "output_seconds": 5.2567900000000005,
+            "flush_seconds": 1.37e-06,
+            "run_seconds": 15.0416
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 244.590609967662,
+          "application_speedup": 72.83413731579992,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "cuda",
+          "family": "CUDA",
+          "mpi_processes": 1,
+          "openmp_threads": 1,
+          "gpus": 4,
+          "cpu_workers": 1,
+          "solver_seconds": [
+            3.8769539479999997,
+            3.880350347,
+            3.869711198
+          ],
+          "application_seconds": [
+            14.851,
+            15.401,
+            14.859
+          ],
+          "solver_median": 3.8769539479999997,
+          "solver_range": [
+            3.869711198,
+            3.880350347
+          ],
+          "application_median": 14.859,
+          "max_rss_kib_median": 5227868,
+          "components_median": {
+            "host_to_device_seconds": 1.492063,
+            "gpu_section_seconds": 1.6534387,
+            "concentration_seconds": 0.3233427,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 4.733059263,
+            "forcing_max_seconds": 4.733059263,
+            "forcing_wait_seconds": 1.898e-06,
+            "forcing_read_seconds": 3.606428,
+            "forcing_normalize_seconds": 0.1015871,
+            "forcing_boundary_seconds": 1.026402,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.004553903,
+            "output_seconds": 5.468452,
+            "flush_seconds": 1.043e-06,
+            "run_seconds": 14.5885
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 281.5772812016905,
+          "application_speedup": 74.17719900397066,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "omp-cuda",
+          "family": "OpenMP+CUDA",
+          "mpi_processes": 1,
+          "openmp_threads": 16,
+          "gpus": 1,
+          "cpu_workers": 16,
+          "solver_seconds": [
+            3.749992294,
+            3.726800883,
+            3.733650744
+          ],
+          "application_seconds": [
+            14.017,
+            13.643,
+            12.79
+          ],
+          "solver_median": 3.733650744,
+          "solver_range": [
+            3.726800883,
+            3.749992294
+          ],
+          "application_median": 13.643,
+          "max_rss_kib_median": 4931836,
+          "components_median": {
+            "host_to_device_seconds": 1.195547,
+            "gpu_section_seconds": 1.4236791,
+            "concentration_seconds": 0.11109539,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 3.699077641,
+            "forcing_max_seconds": 3.699077641,
+            "forcing_wait_seconds": 3.2609999999999998e-06,
+            "forcing_read_seconds": 3.5377650000000003,
+            "forcing_normalize_seconds": 0.03369472,
+            "forcing_boundary_seconds": 0.1274612,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.00513278,
+            "output_seconds": 5.963619,
+            "flush_seconds": 1.848e-06,
+            "run_seconds": 13.5479
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 292.38464625442214,
+          "application_speedup": 80.78860954335556,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "omp-cuda",
+          "family": "OpenMP+CUDA",
+          "mpi_processes": 1,
+          "openmp_threads": 16,
+          "gpus": 2,
+          "cpu_workers": 16,
+          "solver_seconds": [
+            3.533790852,
+            3.5276133620000003,
+            3.533992765
+          ],
+          "application_seconds": [
+            12.392,
+            12.412,
+            12.502
+          ],
+          "solver_median": 3.533790852,
+          "solver_range": [
+            3.5276133620000003,
+            3.533992765
+          ],
+          "application_median": 12.412,
+          "max_rss_kib_median": 5021872,
+          "components_median": {
+            "host_to_device_seconds": 1.4779689999999999,
+            "gpu_section_seconds": 1.6283063,
+            "concentration_seconds": 0.1195927,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 3.396818484,
+            "forcing_max_seconds": 3.396818484,
+            "forcing_wait_seconds": 2.536e-06,
+            "forcing_read_seconds": 3.2367909999999998,
+            "forcing_normalize_seconds": 0.03173236,
+            "forcing_boundary_seconds": 0.1285592,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.005152735,
+            "output_seconds": 5.179503,
+            "flush_seconds": 1.895e-06,
+            "run_seconds": 12.262
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 308.92098535038036,
+          "application_speedup": 88.80107960038673,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "omp-cuda",
+          "family": "OpenMP+CUDA",
+          "mpi_processes": 1,
+          "openmp_threads": 16,
+          "gpus": 4,
+          "cpu_workers": 16,
+          "solver_seconds": [
+            3.9996128449999997,
+            3.970089166,
+            3.992565791
+          ],
+          "application_seconds": [
+            13.386,
+            13.559,
+            13.135
+          ],
+          "solver_median": 3.992565791,
+          "solver_range": [
+            3.970089166,
+            3.9996128449999997
+          ],
+          "application_median": 13.386,
+          "max_rss_kib_median": 5230904,
+          "components_median": {
+            "host_to_device_seconds": 2.288539,
+            "gpu_section_seconds": 1.64011,
+            "concentration_seconds": 0.10965749,
+            "distribute_seconds": 0.0,
+            "collect_seconds": 0.0,
+            "forcing_seconds": 3.400244744,
+            "forcing_max_seconds": 3.400244744,
+            "forcing_wait_seconds": 2.665e-06,
+            "forcing_read_seconds": 3.239572,
+            "forcing_normalize_seconds": 0.03238586,
+            "forcing_boundary_seconds": 0.1282596,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.005237959,
+            "output_seconds": 5.549157,
+            "flush_seconds": 1.971e-06,
+            "run_seconds": 13.1062
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 273.42371025740226,
+          "application_speedup": 82.33968325115794,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "mpi-cuda",
+          "family": "MPI+CUDA",
+          "mpi_processes": 2,
+          "openmp_threads": 1,
+          "gpus": 2,
+          "cpu_workers": 2,
+          "solver_seconds": [
+            9.541684952,
+            9.579388314,
+            9.530893665999999
+          ],
+          "application_seconds": [
+            21.267,
+            21.016,
+            20.838
+          ],
+          "solver_median": 9.541684952,
+          "solver_range": [
+            9.530893665999999,
+            9.579388314
+          ],
+          "application_median": 21.016,
+          "max_rss_kib_median": 5209976,
+          "components_median": {
+            "host_to_device_seconds": 2.51399,
+            "gpu_section_seconds": 0.7065315,
+            "concentration_seconds": 0.3318583,
+            "distribute_seconds": 3.279721,
+            "collect_seconds": 2.442162,
+            "forcing_seconds": 4.396190866,
+            "forcing_max_seconds": 4.462174419,
+            "forcing_wait_seconds": 2.888e-06,
+            "forcing_read_seconds": 3.248299,
+            "forcing_normalize_seconds": 0.1059697,
+            "forcing_boundary_seconds": 1.040196,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.004434948,
+            "output_seconds": 5.698247,
+            "flush_seconds": 1.591e-06,
+            "run_seconds": 20.2902
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 114.40978794769161,
+          "application_speedup": 52.44570803197565,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "mpi-cuda",
+          "family": "MPI+CUDA",
+          "mpi_processes": 4,
+          "openmp_threads": 1,
+          "gpus": 4,
+          "cpu_workers": 4,
+          "solver_seconds": [
+            7.414017246,
+            7.383835707,
+            7.471077667
+          ],
+          "application_seconds": [
+            21.452,
+            23.228,
+            21.557
+          ],
+          "solver_median": 7.414017246,
+          "solver_range": [
+            7.383835707,
+            7.471077667
+          ],
+          "application_median": 21.557,
+          "max_rss_kib_median": 4973616,
+          "components_median": {
+            "host_to_device_seconds": 6.139215,
+            "gpu_section_seconds": 0.3562664,
+            "concentration_seconds": 0.3746021,
+            "distribute_seconds": 2.2647012,
+            "collect_seconds": 1.4937554,
+            "forcing_seconds": 6.0189761100000005,
+            "forcing_max_seconds": 6.029677853,
+            "forcing_wait_seconds": 3.692e-06,
+            "forcing_read_seconds": 4.431872,
+            "forcing_normalize_seconds": 0.1316632,
+            "forcing_boundary_seconds": 1.440603,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.0046686589999999995,
+            "output_seconds": 5.714625,
+            "flush_seconds": 2.662e-06,
+            "run_seconds": 20.694
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 147.24300143906086,
+          "application_speedup": 51.129517094215345,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "mpi-omp-cuda",
+          "family": "MPI+OpenMP+CUDA",
+          "mpi_processes": 2,
+          "openmp_threads": 16,
+          "gpus": 2,
+          "cpu_workers": 32,
+          "solver_seconds": [
+            7.680841885,
+            7.781261075,
+            7.708459664
+          ],
+          "application_seconds": [
+            18.033,
+            17.62,
+            18.169
+          ],
+          "solver_median": 7.708459664,
+          "solver_range": [
+            7.680841885,
+            7.781261075
+          ],
+          "application_median": 18.033,
+          "max_rss_kib_median": 5212824,
+          "components_median": {
+            "host_to_device_seconds": 2.5141459999999998,
+            "gpu_section_seconds": 0.7165689,
+            "concentration_seconds": 0.10889349,
+            "distribute_seconds": 2.536331,
+            "collect_seconds": 2.121601,
+            "forcing_seconds": 3.666573027,
+            "forcing_max_seconds": 3.851254173,
+            "forcing_wait_seconds": 2.662e-06,
+            "forcing_read_seconds": 3.490325,
+            "forcing_normalize_seconds": 0.0321541,
+            "forcing_boundary_seconds": 0.1422525,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.004257951,
+            "output_seconds": 5.6500509999999995,
+            "flush_seconds": 1.612e-06,
+            "run_seconds": 17.3179
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 141.61871497106924,
+          "application_speedup": 61.121222203737595,
+          "cpu_efficiency": null
+        },
+        {
+          "build": "mpi-omp-cuda",
+          "family": "MPI+OpenMP+CUDA",
+          "mpi_processes": 4,
+          "openmp_threads": 8,
+          "gpus": 4,
+          "cpu_workers": 32,
+          "solver_seconds": [
+            6.0763442450000005,
+            6.134021601,
+            6.095862971
+          ],
+          "application_seconds": [
+            16.225,
+            16.697,
+            16.858
+          ],
+          "solver_median": 6.095862971,
+          "solver_range": [
+            6.0763442450000005,
+            6.134021601
+          ],
+          "application_median": 16.697,
+          "max_rss_kib_median": 4975140,
+          "components_median": {
+            "host_to_device_seconds": 5.468475,
+            "gpu_section_seconds": 0.3496772,
+            "concentration_seconds": 0.16269,
+            "distribute_seconds": 1.8093683999999999,
+            "collect_seconds": 1.2573849,
+            "forcing_seconds": 3.61100059,
+            "forcing_max_seconds": 3.968573816,
+            "forcing_wait_seconds": 2.4999999999999998e-06,
+            "forcing_read_seconds": 3.346724,
+            "forcing_normalize_seconds": 0.03883705,
+            "forcing_boundary_seconds": 0.2211511,
+            "forcing_prefetch_wait_seconds": 0.0,
+            "forcing_background_seconds": 0.0,
+            "setup_seconds": 0.005063292,
+            "output_seconds": 5.716213,
+            "flush_seconds": 1.511e-06,
+            "run_seconds": 15.8331
+          },
+          "particles_per_interval": [
+            1000000,
+            1998946,
+            3953811,
+            4570757,
+            5286783
+          ],
+          "rejected": [],
+          "speedup": 179.0824625184968,
+          "application_speedup": 66.01179852668145,
+          "cpu_efficiency": null
+        }
+      ],
+      "failed": [],
+      "best_solver": "OpenMP+CUDA 1\u00d716 +2GPU",
+      "best_cpu_solver": "OpenMP 1\u00d732",
+      "best_application": "OpenMP+CUDA 1\u00d716 +2GPU"
+    }
+  },
+  "figures": [
+    "solver-time-best-1n.svg",
+    "cpu-speedup.svg",
+    "application-breakdown.svg"
+  ]
+}

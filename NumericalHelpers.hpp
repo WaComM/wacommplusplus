@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace NumericalHelpers {
 
@@ -79,6 +80,20 @@ inline std::size_t partitionCount(std::size_t total, std::size_t workers, std::s
 
 inline std::size_t partitionOffset(std::size_t total, std::size_t workers, std::size_t worker) {
     return worker==0 ? 0 : partitionCount(total,workers,0)+(worker-1)*(total/workers);
+}
+
+// GPUs used by one process: the node's local ranks share the visible devices round-robin.
+// With no more ranks than devices, local rank r owns every device d with d mod ranks == r;
+// otherwise it uses device r mod visible, which it shares with other ranks of its node.
+inline std::vector<int> deviceAssignment(int visible, int localRank, int localRanks) {
+    std::vector<int> devices;
+    if (visible<=0 || localRank<0 || localRanks<1 || localRank>=localRanks) return devices;
+    if (localRanks>=visible) {
+        devices.push_back(localRank%visible);
+        return devices;
+    }
+    for (int device=localRank;device<visible;device+=localRanks) devices.push_back(device);
+    return devices;
 }
 
 // Interleaved decomposition: particle q goes to worker q mod W, at slot floor(q/W) of its block,
